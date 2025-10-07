@@ -1,0 +1,151 @@
+import requests
+import json
+import time
+from typing import List, Dict, Any, Optional
+
+# --- Gemini API Configuration ---
+# NOTE: The apiKey is left blank as required for this environment.
+# When running this locally or in another environment, you would need to fill this in.
+API_KEY = ""
+MODEL_NAME = "gemini-2.5-flash-preview-05-20"
+API_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL_NAME}:generateContent?key={API_KEY}"
+
+# --- JSON Schema for Structured Output ---
+# This schema instructs the model to return an array of exactly 10 strings,
+# where each string is an email variation.
+RESPONSE_SCHEMA = {
+    "type": "ARRAY",
+    "description": "An array containing exactly 10 reworded variations of the original sales email. Each variation must maintain the original intent and message.",
+    "items": {
+        "type": "STRING"
+    }
+}
+
+# --- System Instruction to guide the model's behavior ---
+SYSTEM_PROMPT = (
+    "You are a world-class sales copywriter specializing in email campaigns. "
+    "Your task is to take a provided sales email and generate 10 completely unique, "
+    "professional, and engaging variations. Every variation MUST retain the core "
+    "message, call-to-action, and intent of the original email. Focus on "
+    "changing sentence structure, vocabulary, tone (e.g., slightly more direct, "
+    "more friendly, more formal), and overall flow."
+)
+
+def generate_variations(email_text: str) -> Optional[List[str]]:
+    """
+    Calls the Gemini API to generate 10 reworded variations of the input email.
+    Includes exponential backoff for robust API calls.
+    """
+    print("--- Calling Gemini API to generate 10 variations... ---")
+    
+    # The query tells the model exactly what to do with the input email.
+    user_query = (
+        f"Generate 10 reworded sales email variations based on the following original email. "
+        f"Ensure all 10 variations maintain the exact original intent and message. "
+        f"Original Email:\n\n---\n{email_text}\n---"
+    )
+
+    payload = {
+        "contents": [{ "parts": [{ "text": user_query }] }],
+        "systemInstruction": { "parts": [{ "text": SYSTEM_PROMPT }] },
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "responseSchema": RESPONSE_SCHEMA
+        }
+    }
+
+    max_retries = 5
+    retry_delay = 1  # seconds
+    
+    for attempt in range(max_retries):
+        try:
+            response = requests.post(
+                API_URL, 
+                headers={'Content-Type': 'application/json'}, 
+                data=json.dumps(payload)
+            )
+            response.raise_for_status() # Raises an HTTPError for bad responses (4xx or 5xx)
+            
+            result = response.json()
+            
+            candidate = result.get('candidates', [{}])[0]
+            content = candidate.get('content', {})
+            parts = content.get('parts', [{}])
+            
+            if parts and parts[0].get('text'):
+                # The response is a JSON string containing the array of variations
+                json_string = parts[0]['text']
+                # The model often wraps the JSON in markdown blocks, so we clean it up
+                json_string = json_string.strip('```json\n').strip('\n```')
+                
+                # Parse the final JSON array
+                variations = json.loads(json_string)
+                
+                if isinstance(variations, list) and len(variations) == 10:
+                    print("Successfully generated 10 variations.")
+                    return variations
+                else:
+                    print(f"Attempt {attempt + 1}: API returned unexpected list format or length.")
+            else:
+                print(f"Attempt {attempt + 1}: API response was empty or malformed.")
+            
+        except requests.exceptions.RequestException as e:
+            print(f"Attempt {attempt + 1} failed (Request Error): {e}")
+        except json.JSONDecodeError as e:
+            print(f"Attempt {attempt + 1} failed (JSON Decode Error): {e}")
+        except Exception as e:
+            print(f"Attempt {attempt + 1} failed (General Error): {e}")
+
+        if attempt < max_retries - 1:
+            time.sleep(retry_delay)
+            retry_delay *= 2 # Exponential backoff
+        else:
+            print("Maximum retries reached. Could not generate email variations.")
+            return None
+
+    return None
+
+def main():
+    # 1. INPUT BOX (Simulated by a multi-line string variable)
+    # The user would replace this text with their initial sales email.
+    original_email = """
+    Subject: Quick Question about your current IT spending
+    
+    Hi [Client Name],
+    
+    My name is Sarah, and I'm reaching out from TechSolutions. We've helped companies like yours reduce their cloud infrastructure costs by 30% without sacrificing performance.
+    
+    I saw that your company is rapidly scaling, which usually means infrastructure costs are going up. We have a proprietary cost-analysis tool we can run for you in 15 minutes, which will highlight 3-5 immediate savings opportunities.
+    
+    Would you be open to a 15-minute call sometime next week? Let me know what time works best.
+    
+    Best,
+    Sarah Connor
+    TechSolutions
+    """
+    
+    print("\n" + "="*80)
+    print("ORIGINAL EMAIL (Input)")
+    print("="*80)
+    print(original_email)
+    
+    # 2. Generate and display variations
+    email_variations = generate_variations(original_email)
+    
+    print("\n" + "="*80)
+    
+    if email_variations:
+        print(f"GENERATED EMAIL VARIATIONS ({len(email_variations)} total)")
+        print("="*80)
+        
+        for i, variation in enumerate(email_variations, 1):
+            print(f"\n--- Variation {i} ---")
+            print(variation)
+        
+        print("\n" + "="*80)
+    else:
+        print("Failed to retrieve email variations. Please check your API key and connection.")
+        print("="*80)
+
+if __name__ == "__main__":
+    main()
